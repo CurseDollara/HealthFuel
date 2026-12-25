@@ -4,12 +4,15 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from database import init_db
-from routers import auth, diary, products, profile, recipes
+from catalog_maintenance import clarify_seed_labels
+from routers import auth, diary, products, profile, recipes, sync
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    clarify_seed_labels()
+    recipes.ensure_seed_recipes()
     yield
 
 
@@ -41,3 +44,4 @@ app.include_router(profile.router)
 app.include_router(products.router)
 app.include_router(diary.router)
 app.include_router(recipes.router)
+app.include_router(sync.router)

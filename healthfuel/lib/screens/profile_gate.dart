@@ -5,6 +5,7 @@ import '../cubit/profile_cubit.dart';
 import '../cubit/profile_state.dart';
 import 'home_screen.dart';
 import 'profile_setup_screen.dart';
+import '../widgets/hf_ui.dart';
 
 class ProfileGate extends StatefulWidget {
   const ProfileGate({super.key});
@@ -43,15 +44,11 @@ class _ProfileGateState extends State<ProfileGate> {
 
         if (state is ProfileFailure) {
           return Scaffold(
-            body: Center(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  state.message,
-                  textAlign: TextAlign.center,
-                ),
-              ),
-            ),
+            body: Center(child: HfEmpty(
+              icon: Icons.cloud_off_outlined, title: 'Не удалось загрузить профиль',
+              message: state.message,
+              action: FilledButton(onPressed: () => context.read<ProfileCubit>().loadProfile(), child: const Text('Повторить')),
+            )),
           );
         }
 

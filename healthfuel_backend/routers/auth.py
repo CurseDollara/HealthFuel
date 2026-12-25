@@ -26,35 +26,21 @@ def _validate_email(email: str) -> str:
 
 
 def _validate_password(password: str) -> None:
+    # bcrypt accepts at most 72 bytes. Only printable ASCII is allowed
+    # for newly registered passwords; login for existing accounts is unchanged.
     if len(password) < 8:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Пароль должен содержать не менее 8 символов",
-        )
-
-    if not re.search(r"[a-z]", password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Пароль должен содержать хотя бы одну строчную латинскую букву",
-        )
-
-    if not re.search(r"[A-Z]", password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Пароль должен содержать хотя бы одну заглавную латинскую букву",
-        )
-
-    if not re.search(r"\d", password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Пароль должен содержать хотя бы одну цифру",
-        )
-
-    if not re.search(r"[!@#$%^&*()_\-+=\[\]{};:,.<>?/\\|]", password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Пароль должен содержать хотя бы один специальный символ",
-        )
+        detail = "Пароль должен содержать не менее 8 символов"
+    elif len(password) > 72:
+        detail = "Пароль должен содержать не более 72 символов"
+    elif any(not 32 <= ord(char) <= 126 for char in password):
+        detail = "Используйте только латинские буквы, цифры и обычные спецсимволы"
+    elif not re.search(r"[A-Za-z]", password):
+        detail = "Добавьте хотя бы одну латинскую букву"
+    elif not re.search(r"[0-9]", password):
+        detail = "Добавьте хотя бы одну цифру"
+    else:
+        return
+    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=detail)
 
 
 @router.post("/register", response_model=TokenResponse)
@@ -132,12 +118,9 @@ def login(payload: LoginRequest):
 
 @router.delete("/me")
 def delete_my_account(user_id: str = Depends(get_current_user_id)):
-    docs = db.find_many(
-        {
-            "user_id": user_id,
-        },
-        limit=1000,
-    )
+    docs = db.find_all_projected({"user_id": user_id}, ["_id", "_rev", "type"])
+    # Remove the account record last so a partial failure is retryable.
+    docs.sort(key=lambda doc: doc.get("type") == "user")
 
     if not docs:
         raise HTTPException(

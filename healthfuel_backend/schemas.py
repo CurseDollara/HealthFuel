@@ -32,30 +32,30 @@ class ProfileRequest(BaseModel):
     activity_level: Literal["Сидячий", "Умеренный", "Высокий"]
     goal: Literal["Похудение", "Поддержание веса", "Набор массы"]
 
-    diet_type: Literal[
-        "Нет",
-        "Вегетарианство",
-        "Безглютеновая",
-        "Кето",
-        "Палео",
-    ] = "Нет"
-
     allergens: list[str] = Field(default_factory=list)
 
-    meals_per_day: int = Field(default=4, ge=1, le=8)
-    water_goal_ml: int = Field(default=2000, ge=0, le=10000)
+    # Optional, user-supplied reference figures, not prescribed by the app.
+    protein_reference: float | None = Field(default=None, gt=0, le=10000)
+    fat_reference: float | None = Field(default=None, gt=0, le=10000)
+    carbs_reference: float | None = Field(default=None, gt=0, le=10000)
 
 
 class DiaryEntryCreate(BaseModel):
     date: str | None = None
     meal_type: Literal["Завтрак", "Обед", "Ужин", "Перекус"]
-    product_name: str = Field(min_length=1, max_length=100)
+    product_name: str = Field(min_length=1, max_length=255)
+    recipe_id: str | None = Field(default=None, max_length=255)
     amount: float = Field(gt=0, le=10000)
 
     calories: float = Field(ge=0)
     protein: float = Field(ge=0)
     fat: float = Field(ge=0)
     carbs: float = Field(ge=0)
+
+class DiaryEntryUpdate(BaseModel):
+    meal_type: Literal["Завтрак", "Обед", "Ужин", "Перекус"]
+    amount: float | None = Field(default=None, gt=0, le=10000)
+
 
 class ProductCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
@@ -70,7 +70,6 @@ class RecipeCreate(BaseModel):
     description: str = Field(default="", max_length=500)
 
     category: Literal["Завтрак", "Обед", "Ужин", "Перекус"]
-    goal: Literal["Похудение", "Поддержание веса", "Набор массы"]
 
     prep_minutes: int = Field(default=15, ge=0, le=1440)
     servings: int = Field(default=1, ge=1, le=20)

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../cubit/recipe_cubit.dart';
+import '../widgets/hf_ui.dart';
 
 class CreateRecipeScreen extends StatefulWidget {
   const CreateRecipeScreen({super.key});
@@ -29,19 +30,12 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
   bool _isSaving = false;
 
   String _category = 'Завтрак';
-  String _goal = 'Поддержание веса';
 
   static const List<String> categories = [
     'Завтрак',
     'Обед',
     'Ужин',
     'Перекус',
-  ];
-
-  static const List<String> goals = [
-    'Похудение',
-    'Поддержание веса',
-    'Набор массы',
   ];
 
   @override
@@ -73,16 +67,12 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Text(
-              'Основная информация',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            const HfSection('Основная информация', icon: Icons.restaurant_menu_rounded),
             const SizedBox(height: 12),
             TextFormField(
               controller: _nameController,
               decoration: const InputDecoration(
                 labelText: 'Название рецепта',
-                border: OutlineInputBorder(),
               ),
               validator: _validateRequired,
             ),
@@ -93,7 +83,6 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
               maxLines: 4,
               decoration: const InputDecoration(
                 labelText: 'Описание',
-                border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 12),
@@ -101,7 +90,6 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
               value: _category,
               decoration: const InputDecoration(
                 labelText: 'Категория',
-                border: OutlineInputBorder(),
               ),
               items: categories.map((category) {
                 return DropdownMenuItem(
@@ -118,27 +106,6 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
               },
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              value: _goal,
-              decoration: const InputDecoration(
-                labelText: 'Цель',
-                border: OutlineInputBorder(),
-              ),
-              items: goals.map((goal) {
-                return DropdownMenuItem(
-                  value: goal,
-                  child: Text(goal),
-                );
-              }).toList(),
-              onChanged: (value) {
-                if (value == null) return;
-
-                setState(() {
-                  _goal = value;
-                });
-              },
-            ),
-            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
@@ -148,7 +115,6 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
                     decoration: const InputDecoration(
                       labelText: 'Время',
                       suffixText: 'мин',
-                      border: OutlineInputBorder(),
                     ),
                     validator: _validatePositiveInt,
                   ),
@@ -159,8 +125,7 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
                     controller: _servingsController,
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
-                      labelText: 'Порции',
-                      border: OutlineInputBorder(),
+                      labelText: 'Порций',
                     ),
                     validator: _validatePositiveInt,
                   ),
@@ -168,10 +133,7 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
               ],
             ),
             const SizedBox(height: 24),
-            Text(
-              'Пищевая ценность на порцию',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            const HfSection('Пищевая ценность на 100 г', icon: Icons.local_fire_department_outlined),
             const SizedBox(height: 12),
             TextFormField(
               controller: _caloriesController,
@@ -179,58 +141,32 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
               decoration: const InputDecoration(
                 labelText: 'Калории',
                 suffixText: 'ккал',
-                border: OutlineInputBorder(),
               ),
               validator: _validatePositiveOrZero,
             ),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: TextFormField(
-                    controller: _proteinController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Белки',
-                      suffixText: 'г',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: _validatePositiveOrZero,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: _fatController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Жиры',
-                      suffixText: 'г',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: _validatePositiveOrZero,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: TextFormField(
-                    controller: _carbsController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Углеводы',
-                      suffixText: 'г',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: _validatePositiveOrZero,
-                  ),
-                ),
-              ],
+            TextFormField(
+              controller: _proteinController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Белки', suffixText: 'г', prefixIcon: Icon(Icons.egg_alt_outlined)),
+              validator: _validatePositiveOrZero,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _fatController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Жиры', suffixText: 'г', prefixIcon: Icon(Icons.water_drop_outlined)),
+              validator: _validatePositiveOrZero,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              controller: _carbsController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Углеводы', suffixText: 'г', prefixIcon: Icon(Icons.grass_rounded)),
+              validator: _validatePositiveOrZero,
             ),
             const SizedBox(height: 24),
-            Text(
-              'Состав и приготовление',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            const HfSection('Состав и приготовление', icon: Icons.soup_kitchen_outlined),
             const SizedBox(height: 12),
             TextFormField(
               controller: _ingredientsController,
@@ -238,8 +174,8 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
               maxLines: 8,
               decoration: const InputDecoration(
                 labelText: 'Ингредиенты',
-                helperText: 'Каждый ингредиент пишите с новой строки',
-                border: OutlineInputBorder(),
+                helperText: 'Каждый ингредиент с новой строки',
+                helperMaxLines: 2,
               ),
               validator: _validateRequired,
             ),
@@ -250,8 +186,8 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
               maxLines: 8,
               decoration: const InputDecoration(
                 labelText: 'Шаги приготовления',
-                helperText: 'Каждый шаг пишите с новой строки',
-                border: OutlineInputBorder(),
+                helperText: 'Каждый шаг с новой строки',
+                helperMaxLines: 2,
               ),
               validator: _validateRequired,
             ),
@@ -287,7 +223,6 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
       name: _nameController.text.trim(),
       description: _descriptionController.text.trim(),
       category: _category,
-      goal: _goal,
       prepMinutes: _parseInt(_prepMinutesController.text),
       servings: _parseInt(_servingsController.text),
       calories: _parseDouble(_caloriesController.text),
@@ -334,8 +269,9 @@ class _CreateRecipeScreenState extends State<CreateRecipeScreen> {
       return 'Заполните поле';
     }
 
-    final number = _parseDouble(value);
+    final number = double.tryParse(value.replaceAll(',', '.'));
 
+    if (number == null || !number.isFinite) return 'Введите число';
     if (number < 0) {
       return 'Значение не может быть отрицательным';
     }

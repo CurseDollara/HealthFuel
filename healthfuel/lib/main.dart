@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'api/api_client.dart';
+import 'api/offline_api_client.dart';
 import 'app.dart';
 import 'cubit/auth_cubit.dart';
 import 'cubit/diary_cubit.dart';
@@ -13,7 +15,11 @@ import 'repositories/profile_repository.dart';
 import 'repositories/recipe_repository.dart';
 
 void main() {
-  final apiClient = ApiClient();
+  WidgetsFlutterBinding.ensureInitialized();
+  // Android uses a single hybrid account. Desktop retains the HTTP client.
+  final ApiClient apiClient = !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+      ? HybridApiClient()
+      : ApiClient();
 
   final authRepository = AuthRepository(
     apiClient: apiClient,

@@ -12,12 +12,14 @@ class DiaryCubit extends Cubit<DiaryState> {
   }) : super(const DiaryInitial());
 
   String _currentDate = _today();
+  int _loadGeneration = 0;
 
   String get currentDate => _currentDate;
 
   Future<void> loadDiary({
     String? date,
   }) async {
+    final generation = ++_loadGeneration;
     emit(const DiaryLoading());
 
     try {
@@ -27,6 +29,7 @@ class DiaryCubit extends Cubit<DiaryState> {
         date: _currentDate,
       );
 
+      if (isClosed || generation != _loadGeneration) return;
       emit(
         DiaryLoaded(
           date: result.date,
@@ -38,7 +41,7 @@ class DiaryCubit extends Cubit<DiaryState> {
         ),
       );
     } catch (error) {
-      emit(DiaryFailure(error.toString()));
+      if (!isClosed && generation == _loadGeneration) emit(DiaryFailure(error.toString()));
     }
   }
 
@@ -66,6 +69,7 @@ class DiaryCubit extends Cubit<DiaryState> {
     required FoodProduct product,
     required double amount,
     required String mealType,
+    String? recipeId,
   }) async {
     try {
       await diaryRepository.addEntry(
@@ -73,6 +77,7 @@ class DiaryCubit extends Cubit<DiaryState> {
         product: product,
         amount: amount,
         mealType: mealType,
+        recipeId: recipeId,
       );
 
       await loadDiary(date: _currentDate);
@@ -82,6 +87,20 @@ class DiaryCubit extends Cubit<DiaryState> {
       emit(DiaryFailure(error.toString()));
 
       return false;
+    }
+  }
+
+  Future<void> updateEntry({
+    required String entryId,
+    required String mealType,
+    double? amount,
+  }) async {
+    try {
+      await diaryRepository.updateEntry(
+        entryId: entryId, mealType: mealType, amount: amount);
+      await loadDiary(date: _currentDate);
+    } catch (error) {
+      emit(DiaryFailure(error.toString()));
     }
   }
 

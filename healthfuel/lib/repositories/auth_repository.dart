@@ -10,8 +10,8 @@ class AuthRepository {
     required this.apiClient,
   });
 
-  static const _tokenKey = 'access_token';
-  static const _userIdKey = 'user_id';
+  String get _tokenKey => '${apiClient.sessionPrefix}access_token';
+  String get _userIdKey => '${apiClient.sessionPrefix}user_id';
 
   
 Future<String?> getSavedToken() async {
@@ -20,6 +20,21 @@ Future<String?> getSavedToken() async {
 
   if (token == null || token.isEmpty) {
     await logout();
+    return null;
+  }
+
+  if (apiClient.usesLocalSession) {
+    try {
+      if (await apiClient.validateLocalSession(token)) {
+        apiClient.setToken(token);
+        return token;
+      }
+    } catch (_) {
+      // Login will report a catalogue/database error rather than hang at startup.
+    }
+    await prefs.remove(_tokenKey);
+    await prefs.remove(_userIdKey);
+    apiClient.setToken(null);
     return null;
   }
 
@@ -83,6 +98,10 @@ Future<String?> getSavedToken() async {
   Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
 
+    final token = prefs.getString(_tokenKey);
+    if (apiClient.usesLocalSession && token != null) {
+      await apiClient.revokeLocalSession(token);
+    }
     await prefs.remove(_tokenKey);
     await prefs.remove(_userIdKey);
 

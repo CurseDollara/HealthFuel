@@ -3,342 +3,331 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../cubit/diary_cubit.dart';
 import '../models/food_product.dart';
+import '../models/recipe.dart';
+import '../repositories/recipe_repository.dart';
+import '../widgets/allergen_notice.dart';
+import '../widgets/hf_ui.dart';
 
 class AddFoodScreen extends StatefulWidget {
-  const AddFoodScreen({super.key});
+  const AddFoodScreen({super.key, this.initialMealType});
+  final String? initialMealType;
 
   @override
   State<AddFoodScreen> createState() => _AddFoodScreenState();
 }
 
+/// A single diary catalogue, with the original IDs retained for saving.
+class _FoodChoice {
+  final FoodProduct product;
+  final Recipe? recipe;
+  const _FoodChoice(this.product, {this.recipe});
+
+  factory _FoodChoice.fromRecipe(Recipe recipe) => _FoodChoice(
+    FoodProduct(id: recipe.id, name: recipe.name,
+      calories: recipe.calories, protein: recipe.protein,
+      fat: recipe.fat, carbs: recipe.carbs, allergens: recipe.possibleAllergens),
+    recipe: recipe,
+  );
+}
+
 class _AddFoodScreenState extends State<AddFoodScreen> {
   final _formKey = GlobalKey<FormState>();
-
   final _searchController = TextEditingController();
   final _amountController = TextEditingController(text: '100');
-
-  bool _isSearching = false;
+  bool _loadingProducts = false;
+  bool _loadingRecipes = false;
+  bool _loadingMore = false;
+  bool _selecting = false;
   bool _isSaving = false;
-
+  bool _searched = false;
+  int _generation = 0;
+  String _activeQuery = '';
+  String? _productError, _recipeError;
+  int? _nextRecipeOffset;
   String _selectedMealType = 'Завтрак';
   FoodProduct? _selectedProduct;
+  Recipe? _selectedRecipe;
   List<FoodProduct> _products = [];
+  List<Recipe> _recipes = [];
+  static const mealTypes = ['Завтрак', 'Обед', 'Ужин', 'Перекус'];
 
-  static const List<String> mealTypes = [
-    'Завтрак',
-    'Обед',
-    'Ужин',
-    'Перекус',
-  ];
+  bool get _isSearching => _loadingProducts || _loadingRecipes;
+  bool _current(int generation) => mounted && generation == _generation;
 
   @override
   void initState() {
     super.initState();
+    if (mealTypes.contains(widget.initialMealType)) {
+      _selectedMealType = widget.initialMealType!;
+    }
+    _amountController.addListener(_amountChanged);
+  }
 
-    _amountController.addListener(() {
-      setState(() {});
-    });
+  void _amountChanged() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
     _searchController.dispose();
+    _amountController.removeListener(_amountChanged);
     _amountController.dispose();
-
     super.dispose();
+  }
+
+  String _normalize(String value) => value.trim().toLowerCase().replaceAll('ё', 'е');
+  int _rank(String name) {
+    final query = _normalize(_activeQuery);
+    final value = _normalize(name);
+    if (value == query) return 0;
+    if (value.startsWith(query)) return 1;
+    if (query.split(RegExp(r'\s+')).every(value.contains)) return 2;
+    return 3;
+  }
+
+  List<_FoodChoice> get _choices {
+    final result = [
+      for (final product in _products) _FoodChoice(product),
+      for (final recipe in _recipes) _FoodChoice.fromRecipe(recipe),
+    ];
+    result.sort((a, b) {
+      final rank = _rank(a.product.name).compareTo(_rank(b.product.name));
+      if (rank != 0) return rank;
+      final name = _normalize(a.product.name).compareTo(_normalize(b.product.name));
+      return name != 0 ? name : a.product.id.compareTo(b.product.id);
+    });
+    return result;
   }
 
   @override
   Widget build(BuildContext context) {
     final product = _selectedProduct;
-    final amount = _parseDouble(_amountController.text);
+    final recipe = _selectedRecipe;
+    final rawAmount = _parseDouble(_amountController.text);
+    final amount = rawAmount.isFinite && rawAmount > 0 && rawAmount <= 10000 ? rawAmount : 0.0;
     final multiplier = amount / 100;
-
-    final totalCalories = product == null ? 0.0 : product.calories * multiplier;
-    final totalProtein = product == null ? 0.0 : product.protein * multiplier;
-    final totalFat = product == null ? 0.0 : product.fat * multiplier;
-    final totalCarbs = product == null ? 0.0 : product.carbs * multiplier;
-
+    final choices = _choices;
+    final busy = _isSearching || _selecting;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Добавить продукт'),
+      appBar: AppBar(title: const Text('Добавить в дневник')),
+      bottomNavigationBar: product == null ? null : Container(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        decoration: const BoxDecoration(color: HfColors.surface, border: Border(top: BorderSide(color: HfColors.border))),
+        child: SafeArea(top: false, child: FilledButton.icon(
+          onPressed: _isSaving ? null : _saveEntry,
+          icon: _isSaving ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.check_rounded),
+          label: Text(_isSaving ? 'Сохранение...' : 'Добавить в дневник'),
+        )),
       ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Text(
-              'Поиск продукта в базе',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
+      body: Form(key: _formKey, child: ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 22),
+        children: [
+          if (product == null) ...[
             TextFormField(
               controller: _searchController,
+              textInputAction: TextInputAction.search,
+              maxLength: 200,
               decoration: InputDecoration(
-                labelText: 'Название продукта',
-                hintText: 'Например: овсянка',
-                border: const OutlineInputBorder(),
+                hintText: 'Название еды', counterText: '',
+                prefixIcon: const Icon(Icons.search_rounded),
                 suffixIcon: IconButton(
-                  icon: const Icon(Icons.search),
-                  onPressed: _isSearching ? null : _searchProducts,
+                  icon: const Icon(Icons.arrow_forward_rounded),
+                  tooltip: 'Найти', onPressed: busy ? null : _searchFoods,
                 ),
               ),
-              onFieldSubmitted: (_) {
-                if (!_isSearching) {
-                  _searchProducts();
-                }
-              },
+              onFieldSubmitted: (_) { if (!busy) _searchFoods(); },
             ),
+            const SizedBox(height: 9),
+            Row(children: [
+              Expanded(child: FilledButton.icon(
+                onPressed: busy ? null : _searchFoods,
+                icon: _isSearching ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.search_rounded),
+                label: const Text('Найти'),
+              )),
+              const SizedBox(width: 8),
+              Expanded(child: OutlinedButton.icon(
+                onPressed: busy || _loadingMore ? null : _showManualProductDialog,
+                icon: const Icon(Icons.add_rounded), label: const Text('Своё'),
+              )),
+            ]),
             const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: _isSearching ? null : _searchProducts,
-                    icon: _isSearching
-                        ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                        : const Icon(Icons.search),
-                    label: Text(_isSearching ? 'Поиск...' : 'Найти'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _showManualProductDialog,
-                    icon: const Icon(Icons.edit),
-                    label: const Text('Добавить новый продукт'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            if (_products.isNotEmpty) _buildProductsList(),
-            if (_selectedProduct != null) ...[
-              const SizedBox(height: 16),
-              _buildSelectedProductCard(_selectedProduct!),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _amountController,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Количество',
-                  suffixText: 'г',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (value) {
-                  final amount = _parseDouble(value ?? '');
-
-                  if (amount <= 0) {
-                    return 'Введите количество больше 0';
-                  }
-
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                value: _selectedMealType,
-                decoration: const InputDecoration(
-                  labelText: 'Приём пищи',
-                  border: OutlineInputBorder(),
-                ),
-                items: mealTypes.map((mealType) {
-                  return DropdownMenuItem(
-                    value: mealType,
-                    child: Text(mealType),
-                  );
-                }).toList(),
-                onChanged: (value) {
-                  if (value == null) return;
-
-                  setState(() {
-                    _selectedMealType = value;
-                  });
-                },
-              ),
-              const SizedBox(height: 16),
-              _buildNutritionPreview(
-                context: context,
-                calories: totalCalories,
-                protein: totalProtein,
-                fat: totalFat,
-                carbs: totalCarbs,
-              ),
-              const SizedBox(height: 24),
-              FilledButton.icon(
-                onPressed: _isSaving ? null : _saveEntry,
-                icon: _isSaving
-                    ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-                    : const Icon(Icons.check),
-                label: Text(_isSaving ? 'Сохранение...' : 'Добавить в дневник'),
-              ),
+            if (busy) const LinearProgressIndicator(),
+            if (choices.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const HfSection('Результаты'),
+              for (final item in choices) _foodCard(item),
             ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProductsList() {
-    return Card(
-      child: Column(
-        children: [
-          const ListTile(
-            title: Text('Найденные продукты'),
-            subtitle: Text('Выберите продукт из базы'),
-          ),
-          ..._products.map((product) {
-            final isSelected = _selectedProduct?.id == product.id;
-
-            return RadioListTile<FoodProduct>(
-              value: product,
-              groupValue: _selectedProduct,
-              title: Text(product.name),
-              subtitle: Text(
-                '${product.calories.round()} ккал на 100 г • '
-                    '${product.protein.toStringAsFixed(1)} Б / '
-                    '${product.fat.toStringAsFixed(1)} Ж / '
-                    '${product.carbs.toStringAsFixed(1)} У',
+            if (_loadingMore) const Center(child: CircularProgressIndicator())
+            else if (_nextRecipeOffset != null && choices.isNotEmpty)
+              OutlinedButton(onPressed: busy ? null : _loadMore, child: const Text('Показать ещё')),
+            if (_productError != null || _recipeError != null)
+              Card(child: ListTile(
+                leading: const Icon(Icons.cloud_off_outlined),
+                title: const Text('Часть каталога недоступна'),
+                subtitle: Text([if (_productError != null) 'Поиск продуктов', if (_recipeError != null) 'Поиск рецептов'].join(' · ')),
+                trailing: IconButton(tooltip: 'Повторить поиск', icon: const Icon(Icons.refresh), onPressed: busy ? null : _searchFoods),
+              )),
+            if (!busy && choices.isEmpty && _productError == null && _recipeError == null)
+              HfEmpty(icon: Icons.search_rounded,
+                title: _searched ? 'Ничего не найдено' : 'Что вы ели?',
+                message: _searched ? 'Попробуйте другое название или добавьте свою позицию.' : 'Найдите продукт или готовое блюдо.'),
+          ] else ...[
+            Card(child: Padding(padding: const EdgeInsets.all(14), child: Row(children: [
+              const HfIconTile(Icons.restaurant_rounded, size: 54),
+              const SizedBox(width: 12),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(product.name, style: Theme.of(context).textTheme.titleMedium),
+                if (product.brand.isNotEmpty) Text(product.brand, style: Theme.of(context).textTheme.bodySmall),
+                const SizedBox(height: 4),
+                Text('${recipe?.nutritionEstimated == true ? '≈ ' : ''}${hfNumber(product.calories, 0)} ккал / 100 г', style: Theme.of(context).textTheme.bodySmall),
+              ])),
+              IconButton(tooltip: 'Выбрать другое', icon: const Icon(Icons.swap_horiz_rounded),
+                onPressed: _isSaving ? null : () => setState(() { _selectedProduct = null; _selectedRecipe = null; })),
+            ]))),
+            if (product.source == 'open_food_facts')
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Text('Open Food Facts · openfoodfacts.org · ODbL 1.0',
+                  style: TextStyle(fontSize: 12, color: HfColors.muted)),
               ),
-              selected: isSelected,
-              onChanged: (value) {
-                setState(() {
-                  _selectedProduct = value;
-                });
+            AllergenNotice(possible: product.allergens, traces: product.traceAllergens),
+            const SizedBox(height: 6),
+            const HfSection('Количество и приём пищи'),
+            TextFormField(
+              controller: _amountController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Количество', suffixText: 'г', prefixIcon: Icon(Icons.scale_outlined)),
+              validator: (value) {
+                final a = _parseDouble(value ?? '');
+                return a.isFinite && a > 0 && a <= 10000 ? null : 'Введите корректный вес';
               },
-            );
-          }),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSelectedProductCard(FoodProduct product) {
-    return Card(
-      child: ListTile(
-        leading: const Icon(Icons.restaurant),
-        title: Text(product.name),
-        subtitle: Text(
-          '${product.calories.round()} ккал на 100 г',
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNutritionPreview({
-    required BuildContext context,
-    required double calories,
-    required double protein,
-    required double fat,
-    required double carbs,
-  }) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Пищевая ценность порции',
-              style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 12),
-            _buildPreviewRow('Калории', '${calories.round()} ккал'),
-            _buildPreviewRow('Белки', '${protein.toStringAsFixed(1)} г'),
-            _buildPreviewRow('Жиры', '${fat.toStringAsFixed(1)} г'),
-            _buildPreviewRow('Углеводы', '${carbs.toStringAsFixed(1)} г'),
+            DropdownButtonFormField<String>(
+              value: _selectedMealType,
+              decoration: const InputDecoration(labelText: 'Приём пищи', prefixIcon: Icon(Icons.restaurant_menu_rounded)),
+              items: mealTypes.map((name) => DropdownMenuItem(value: name, child: Text(name))).toList(),
+              onChanged: _isSaving ? null : (value) { if (value != null) setState(() => _selectedMealType = value); },
+            ),
+            const SizedBox(height: 14),
+            HfNutritionPanel(title: 'На указанный вес', estimated: recipe?.nutritionEstimated == true,
+              calories: product.calories * multiplier, protein: product.protein * multiplier,
+              fat: product.fat * multiplier, carbs: product.carbs * multiplier),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPreviewRow(String title, String value) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        children: [
-          Expanded(child: Text(title)),
-          Text(
-            value,
-            style: const TextStyle(fontWeight: FontWeight.w600),
-          ),
         ],
-      ),
+      )),
     );
   }
 
-  Future<void> _searchProducts() async {
-    final query = _searchController.text.trim();
+  Widget _foodCard(_FoodChoice item) {
+    final p = item.product;
+    return Card(child: ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      leading: const HfIconTile(Icons.restaurant_rounded),
+      title: Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600)),
+      subtitle: Text('${p.brand.isNotEmpty ? "${p.brand} · " : ""}${item.recipe?.nutritionEstimated == true ? "≈ " : ""}${hfNumber(p.calories, 0)} ккал / 100 г\nБ ${hfNumber(p.protein)} · Ж ${hfNumber(p.fat)} · У ${hfNumber(p.carbs)} г'),
+      trailing: const Icon(Icons.chevron_right_rounded),
+      onTap: _selecting ? null : () => _select(item),
+    ));
+  }
 
-    if (query.isEmpty) {
-      _showMessage('Введите название продукта');
+  Future<void> _select(_FoodChoice item) async {
+    FocusScope.of(context).unfocus();
+    if (item.recipe == null) {
+      setState(() { _selectedProduct = item.product; _selectedRecipe = null; });
       return;
     }
-
-    setState(() {
-      _isSearching = true;
-      _products = [];
-      _selectedProduct = null;
-    });
-
+    final generation = _generation;
+    final repo = context.read<RecipeRepository>();
+    setState(() => _selecting = true);
     try {
-      final products = await context.read<DiaryCubit>().searchProducts(query);
-
-      if (!mounted) return;
-
-      if (products.isEmpty) {
-        _showMessage(
-          'Продукт "$query" не найден. Можно добавить его вручную.',
-        );
-      }
-
-      setState(() {
-        _products = products;
-      });
+      // Cards contain nutrition only. Fetch full details for allergen warnings.
+      final recipe = await repo.getRecipeById(item.recipe!.id);
+      if (!_current(generation)) return;
+      setState(() { _selectedRecipe = recipe; _selectedProduct = _FoodChoice.fromRecipe(recipe).product; });
     } catch (error) {
-      if (!mounted) return;
-
-      _showMessage(error.toString());
+      if (_current(generation)) _showMessage('Не удалось загрузить блюдо: $error');
     } finally {
-      if (mounted) {
-        setState(() {
-          _isSearching = false;
-        });
-      }
+      if (_current(generation)) setState(() => _selecting = false);
     }
+  }
+
+  Future<void> _searchFoods() async {
+    final query = _searchController.text.trim();
+    if (query.isEmpty) { _showMessage('Введите название'); return; }
+    if (query.length > 200) { _showMessage('Слишком длинное название'); return; }
+    FocusScope.of(context).unfocus();
+    final generation = ++_generation;
+    final diary = context.read<DiaryCubit>();
+    final recipes = context.read<RecipeRepository>();
+    setState(() {
+      _activeQuery = query; _searched = true;
+      _products = []; _recipes = []; _nextRecipeOffset = null;
+      _selectedProduct = null; _selectedRecipe = null;
+      _loadingProducts = true; _loadingRecipes = true; _loadingMore = false; _selecting = false;
+      _productError = null; _recipeError = null;
+    });
+    // Start both requests independently; the faster results appear immediately.
+    await Future.wait<void>([
+      _fetchProducts(diary, query, generation),
+      _fetchRecipes(recipes, query, generation),
+    ]);
+  }
+
+  Future<void> _fetchProducts(DiaryCubit diary, String query, int generation) async {
+    try {
+      final products = await diary.searchProducts(query);
+      if (_current(generation)) setState(() => _products = products);
+    } catch (_) {
+      if (_current(generation)) setState(() => _productError = 'Ошибка поиска');
+    } finally {
+      if (_current(generation)) setState(() => _loadingProducts = false);
+    }
+  }
+
+  Future<void> _fetchRecipes(RecipeRepository repo, String query, int generation, {int offset = 0}) async {
+    try {
+      final page = await repo.getRecipes(query: query, limit: 20, offset: offset);
+      if (!_current(generation)) return;
+      setState(() {
+        final byId = <String, Recipe>{for (final recipe in _recipes) recipe.id: recipe,
+          for (final recipe in page.items) recipe.id: recipe};
+        _recipes = byId.values.toList(); _nextRecipeOffset = page.nextOffset;
+      });
+    } catch (_) {
+      if (_current(generation)) setState(() => _recipeError = 'Ошибка поиска');
+    } finally {
+      if (_current(generation)) setState(() { _loadingRecipes = false; _loadingMore = false; });
+    }
+  }
+
+  Future<void> _loadMore() async {
+    final offset = _nextRecipeOffset;
+    if (offset == null || _loadingMore) return;
+    setState(() { _loadingMore = true; _recipeError = null; });
+    await _fetchRecipes(context.read<RecipeRepository>(), _activeQuery, _generation, offset: offset);
   }
 
   Future<void> _showManualProductDialog() async {
     final manualFormKey = GlobalKey<FormState>();
 
-    final nameController = TextEditingController(
-      text: _searchController.text.trim(),
-    );
-    final caloriesController = TextEditingController();
-    final proteinController = TextEditingController();
-    final fatController = TextEditingController();
-    final carbsController = TextEditingController();
+    var name = _searchController.text.trim();
+    var calories = '';
+    var protein = '';
+    var fat = '';
+    var carbs = '';
 
     var isCreating = false;
 
     final product = await showDialog<FoodProduct>(
       context: context,
-      barrierDismissible: !isCreating,
+      barrierDismissible: false,
       builder: (dialogContext) {
         return StatefulBuilder(
           builder: (dialogContext, setDialogState) {
             return AlertDialog(
-              title: const Text('Добавить продукт вручную'),
+              title: const Text('Добавить свою позицию'),
               content: SingleChildScrollView(
                 child: Form(
                   key: manualFormKey,
@@ -346,14 +335,14 @@ class _AddFoodScreenState extends State<AddFoodScreen> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       TextFormField(
-                        controller: nameController,
+                        initialValue: name,
+                        onChanged: (value) => name = value,
                         decoration: const InputDecoration(
                           labelText: 'Название',
-                          border: OutlineInputBorder(),
                         ),
                         validator: (value) {
                           if (value == null || value.trim().isEmpty) {
-                            return 'Введите название продукта';
+                            return 'Введите название';
                           }
 
                           return null;
@@ -361,41 +350,41 @@ class _AddFoodScreenState extends State<AddFoodScreen> {
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
-                        controller: caloriesController,
-                        keyboardType: TextInputType.number,
+                        initialValue: calories,
+                        onChanged: (value) => calories = value,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: const InputDecoration(
                           labelText: 'Калории на 100 г',
-                          border: OutlineInputBorder(),
                         ),
                         validator: _validatePositiveOrZero,
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
-                        controller: proteinController,
-                        keyboardType: TextInputType.number,
+                        initialValue: protein,
+                        onChanged: (value) => protein = value,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: const InputDecoration(
                           labelText: 'Белки на 100 г',
-                          border: OutlineInputBorder(),
                         ),
                         validator: _validatePositiveOrZero,
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
-                        controller: fatController,
-                        keyboardType: TextInputType.number,
+                        initialValue: fat,
+                        onChanged: (value) => fat = value,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: const InputDecoration(
                           labelText: 'Жиры на 100 г',
-                          border: OutlineInputBorder(),
                         ),
                         validator: _validatePositiveOrZero,
                       ),
                       const SizedBox(height: 12),
                       TextFormField(
-                        controller: carbsController,
-                        keyboardType: TextInputType.number,
+                        initialValue: carbs,
+                        onChanged: (value) => carbs = value,
+                        keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         decoration: const InputDecoration(
                           labelText: 'Углеводы на 100 г',
-                          border: OutlineInputBorder(),
                         ),
                         validator: _validatePositiveOrZero,
                       ),
@@ -427,13 +416,13 @@ class _AddFoodScreenState extends State<AddFoodScreen> {
                     try {
                       final createdProduct =
                       await context.read<DiaryCubit>().createProduct(
-                        name: nameController.text.trim(),
+                        name: name.trim(),
                         calories:
-                        _parseDouble(caloriesController.text),
+                        _parseDouble(calories),
                         protein:
-                        _parseDouble(proteinController.text),
-                        fat: _parseDouble(fatController.text),
-                        carbs: _parseDouble(carbsController.text),
+                        _parseDouble(protein),
+                        fat: _parseDouble(fat),
+                        carbs: _parseDouble(carbs),
                       );
 
                       if (!dialogContext.mounted) return;
@@ -468,11 +457,6 @@ class _AddFoodScreenState extends State<AddFoodScreen> {
       },
     );
 
-    nameController.dispose();
-    caloriesController.dispose();
-    proteinController.dispose();
-    fatController.dispose();
-    carbsController.dispose();
 
     if (product == null || !mounted) {
       return;
@@ -480,16 +464,19 @@ class _AddFoodScreenState extends State<AddFoodScreen> {
 
     setState(() {
       _products = [product];
+      _recipes = [];
+      _nextRecipeOffset = null;
+      _selectedRecipe = null;
       _selectedProduct = product;
       _searchController.text = product.name;
     });
 
-    _showMessage('Продукт добавлен в базу');
+    _showMessage('Позиция добавлена в каталог');
   }
 
   Future<void> _saveEntry() async {
     if (_selectedProduct == null) {
-      _showMessage('Сначала выберите продукт из базы');
+      _showMessage('Сначала выберите позицию из каталога');
       return;
     }
 
@@ -505,6 +492,7 @@ class _AddFoodScreenState extends State<AddFoodScreen> {
       product: _selectedProduct!,
       amount: _parseDouble(_amountController.text),
       mealType: _selectedMealType,
+      recipeId: _selectedRecipe?.id,
     );
 
     if (!mounted) return;
@@ -516,17 +504,18 @@ class _AddFoodScreenState extends State<AddFoodScreen> {
     if (success) {
       Navigator.pop(context);
     } else {
-      _showMessage('Не удалось добавить продукт в дневник');
+      _showMessage('Не удалось добавить запись в дневник');
     }
   }
 
   String? _validatePositiveOrZero(String? value) {
-    final number = _parseDouble(value ?? '');
+    final number = double.tryParse((value ?? '').replaceAll(',', '.'));
 
     if (value == null || value.trim().isEmpty) {
       return 'Заполните поле';
     }
 
+    if (number == null || !number.isFinite) return 'Введите число';
     if (number < 0) {
       return 'Значение не может быть отрицательным';
     }

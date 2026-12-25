@@ -18,6 +18,7 @@ class ApiException implements Exception {
 class ApiClient {
   ApiClient({
     String? baseUrl,
+    this.timeout = const Duration(seconds: 12),
   }) : baseUrl = baseUrl ??
       const String.fromEnvironment(
         'API_BASE_URL',
@@ -25,6 +26,13 @@ class ApiClient {
       );
 
   final String baseUrl;
+  final Duration timeout;
+  bool get isOffline => false;
+  bool get usesLocalSession => false;
+  String get sessionPrefix => '';
+  Future<void> refreshConnection() async {}
+  Future<bool> validateLocalSession(String token) async => false;
+  Future<void> revokeLocalSession(String token) async {}
   String? _token;
 
   void setToken(String? token) {
@@ -46,7 +54,7 @@ class ApiClient {
     final response = await http.get(
       _uri(path),
       headers: _headers(authorized: authorized),
-    );
+    ).timeout(timeout);
 
     return _handleResponse(response);
   }
@@ -60,7 +68,7 @@ class ApiClient {
       _uri(path),
       headers: _headers(authorized: authorized),
       body: jsonEncode(body),
-    );
+    ).timeout(timeout);
 
     return _handleResponse(response);
   }
@@ -74,7 +82,7 @@ class ApiClient {
       _uri(path),
       headers: _headers(authorized: authorized),
       body: jsonEncode(body),
-    );
+    ).timeout(timeout);
 
     return _handleResponse(response);
   }
@@ -86,7 +94,7 @@ class ApiClient {
     final response = await http.delete(
       _uri(path),
       headers: _headers(authorized: authorized),
-    );
+    ).timeout(timeout);
 
     return _handleResponse(response);
   }
@@ -105,9 +113,15 @@ class ApiClient {
   }
 
   Map<String, dynamic> _handleResponse(http.Response response) {
-    final dynamic decodedBody = response.body.isEmpty
-        ? <String, dynamic>{}
-        : jsonDecode(utf8.decode(response.bodyBytes));
+    dynamic decodedBody;
+    try {
+      decodedBody = response.body.isEmpty
+          ? <String, dynamic>{}
+          : jsonDecode(utf8.decode(response.bodyBytes));
+    } on FormatException {
+      throw ApiException(statusCode: response.statusCode >= 400 ? response.statusCode : 502,
+        message: 'Некорректный ответ сервера');
+    }
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
       if (decodedBody is Map<String, dynamic>) {

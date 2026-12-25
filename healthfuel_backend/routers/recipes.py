@@ -3,7 +3,10 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from database import clean_doc, db, utc_now
+from ingredient_units import localize_ingredient_line
+from allergen_checks import possible_allergens
 from schemas import RecipeCreate
+from recipe_nutrition import stored_nutrition, normalize_recipe_document, NUTRITION_METADATA
 from security import get_current_user_id
 
 router = APIRouter(prefix="/recipes", tags=["recipes"])
@@ -18,7 +21,6 @@ SEED_RECIPES = [
         "name": "Овсяноблин с творогом",
         "description": "Простой белковый завтрак на основе овсянки, яйца и творога.",
         "category": "Завтрак",
-        "goal": "Похудение",
         "prep_minutes": 15,
         "servings": 1,
         "calories": 340,
@@ -50,7 +52,6 @@ SEED_RECIPES = [
         "name": "Творожная запеканка без сахара",
         "description": "Лёгкая запеканка из творога, яйца и банана без добавления сахара.",
         "category": "Завтрак",
-        "goal": "Похудение",
         "prep_minutes": 40,
         "servings": 2,
         "calories": 260,
@@ -82,7 +83,6 @@ SEED_RECIPES = [
         "name": "Куриная грудка с гречкой и овощами",
         "description": "Сбалансированный обед с белком, сложными углеводами и овощами.",
         "category": "Обед",
-        "goal": "Поддержание веса",
         "prep_minutes": 35,
         "servings": 1,
         "calories": 520,
@@ -115,7 +115,6 @@ SEED_RECIPES = [
         "name": "Салат с тунцом и яйцом",
         "description": "Белковый салат для лёгкого ужина или перекуса.",
         "category": "Ужин",
-        "goal": "Похудение",
         "prep_minutes": 15,
         "servings": 1,
         "calories": 310,
@@ -148,7 +147,6 @@ SEED_RECIPES = [
         "name": "Чечевичный суп",
         "description": "Питательный суп с чечевицей, овощами и специями.",
         "category": "Обед",
-        "goal": "Поддержание веса",
         "prep_minutes": 45,
         "servings": 3,
         "calories": 360,
@@ -183,7 +181,6 @@ SEED_RECIPES = [
         "name": "Омлет с овощами",
         "description": "Быстрый завтрак из яиц, молока и овощей.",
         "category": "Завтрак",
-        "goal": "Поддержание веса",
         "prep_minutes": 15,
         "servings": 1,
         "calories": 330,
@@ -216,7 +213,6 @@ SEED_RECIPES = [
         "name": "Индейка с рисом",
         "description": "Сытное блюдо для набора массы и восстановления после тренировки.",
         "category": "Обед",
-        "goal": "Набор массы",
         "prep_minutes": 35,
         "servings": 1,
         "calories": 690,
@@ -249,7 +245,6 @@ SEED_RECIPES = [
         "name": "Паста с курицей и томатами",
         "description": "Калорийное блюдо с большим количеством углеводов и белка.",
         "category": "Обед",
-        "goal": "Набор массы",
         "prep_minutes": 30,
         "servings": 1,
         "calories": 760,
@@ -282,7 +277,6 @@ SEED_RECIPES = [
         "name": "Смузи с бананом и творогом",
         "description": "Быстрый калорийный перекус с белком и углеводами.",
         "category": "Перекус",
-        "goal": "Набор массы",
         "prep_minutes": 5,
         "servings": 1,
         "calories": 470,
@@ -314,7 +308,6 @@ SEED_RECIPES = [
         "name": "Греческий салат с курицей",
         "description": "Лёгкий салат с овощами, курицей и сыром.",
         "category": "Ужин",
-        "goal": "Похудение",
         "prep_minutes": 20,
         "servings": 1,
         "calories": 390,
@@ -342,7 +335,7 @@ SEED_RECIPES = [
 ]
 
 
-def _ensure_seed_recipes() -> None:
+def ensure_seed_recipes() -> None:
     for recipe in SEED_RECIPES:
         existing_recipe = db.get_doc(recipe["_id"])
 
@@ -355,97 +348,155 @@ def _ensure_seed_recipes() -> None:
             "updated_at": utc_now(),
         }
 
-        db.put_doc(recipe_doc)
+        db.put_doc(normalize_recipe_document(recipe_doc))
 
 
-def _get_visible_recipes(user_id: str) -> list[dict]:
-    recipes = db.find_many(
-        {
-            "type": "recipe",
-        },
-        limit=1000,
-    )
-
-    visible_recipes = []
-
-    for recipe in recipes:
-        recipe_source = recipe.get("source")
-        recipe_user_id = recipe.get("user_id")
-
-        if recipe_source == "user" and recipe_user_id != user_id:
-            continue
-
-        visible_recipes.append(recipe)
-
-    return visible_recipes
+# Only these fields are needed to draw a card in the catalogue.
+CARD_FIELDS = (
+    "_id", "recipe_id", "name", "category",
+    "calories", "protein", "fat", "carbs",
+)
 
 
-def _filter_recipes(
-    recipes: list[dict],
+def _recipe_nutrition(recipe):
+    try:
+        return stored_nutrition(recipe)
+    except (ValueError, KeyError) as error:
+        raise HTTPException(status_code=409, detail="КБЖУ рецепта не обновлены. Выполните миграцию рецептов.") from error
+
+
+def _normalize(value: str) -> str:
+    return value.strip().casefold().replace("ё", "е")
+
+
+def _visible_to(recipe: dict, user_id: str) -> bool:
+    return recipe.get("source") != "user" or recipe.get("user_id") == user_id
+
+
+def _get_visible_recipes(
+    user_id: str,
     query: str,
-    goal: str,
     category: str,
 ) -> list[dict]:
-    normalized_query = query.strip().lower()
-    normalized_goal = goal.strip()
-    normalized_category = category.strip()
+    selector = {"type": "recipe"}
+    if category.strip() not in ("", "Все"):
+        selector["category"] = category.strip()
 
-    filtered_recipes = recipes
-
+    fields = [*CARD_FIELDS, "source", "user_id", *NUTRITION_METADATA]
+    normalized_query = _normalize(query)
     if normalized_query:
-        filtered_recipes = [
-            recipe
-            for recipe in filtered_recipes
-            if normalized_query in recipe.get("name", "").lower()
-            or normalized_query in recipe.get("description", "").lower()
-            or normalized_query in recipe.get("category", "").lower()
-        ]
+        # Description and ingredients are queried only when searching.
+        fields.extend(("description", "ingredients"))
 
-    if normalized_goal and normalized_goal != "Все":
-        filtered_recipes = [
-            recipe
-            for recipe in filtered_recipes
-            if recipe.get("goal") == normalized_goal
-        ]
+    recipes = db.find_all_projected(selector, fields)
+    result = []
+    # A common Russian food name also matches inflected forms such as
+    # овсяная каша and овсяные хлопья.
+    terms = ["овсян" if term == "овсянка" else term
+             for term in normalized_query.split()]
 
-    if normalized_category and normalized_category != "Все":
-        filtered_recipes = [
-            recipe
-            for recipe in filtered_recipes
-            if recipe.get("category") == normalized_category
-        ]
+    for recipe in recipes:
+        if not _visible_to(recipe, user_id):
+            continue
 
-    return filtered_recipes
+        if terms:
+            search_text = _normalize(" ".join([
+                str(recipe.get("name", "")),
+                str(recipe.get("description", "")),
+                str(recipe.get("category", "")),
+                " ".join(recipe.get("ingredients") or []),
+            ]))
+            if not all(term in search_text for term in terms):
+                continue
+
+        result.append(recipe)
+
+    def relevance(recipe):
+        name = _normalize(recipe.get("name", ""))
+        if not normalized_query:
+            rank = 0
+        elif name == normalized_query:
+            rank = 0
+        elif name.startswith(normalized_query):
+            rank = 1
+        elif all(term in name for term in terms):
+            rank = 2
+        else:
+            rank = 3
+        return (rank, _normalize(recipe.get("category", "")), name, recipe["_id"])
+
+    result.sort(key=relevance)
+    return result
+
+
+def _favorite_doc(user_id: str) -> dict:
+    doc = db.get_doc(f"recipe_favorites:{user_id}")
+    if doc is None:
+        return {"_id": f"recipe_favorites:{user_id}", "type": "recipe_favorites",
+                "user_id": user_id, "recipe_ids": []}
+    return doc
+
+
+def _favorite_ids(user_id):
+    return set(_favorite_doc(user_id).get("recipe_ids", []))
+
+
+@router.put("/favorites/{recipe_id}")
+def add_favorite(recipe_id: str, user_id: str = Depends(get_current_user_id)):
+    recipe = db.get_doc(recipe_id)
+    if recipe is None or recipe.get("type") != "recipe" or not _visible_to(recipe, user_id):
+        raise HTTPException(status_code=404, detail="Рецепт не найден")
+    doc = _favorite_doc(user_id)
+    ids = set(doc.get("recipe_ids", []))
+    if recipe_id not in ids:
+        ids.add(recipe_id)
+        doc["recipe_ids"] = sorted(ids)
+        doc["updated_at"] = utc_now()
+        db.put_doc(doc)
+    return {"is_favorite": True}
+
+
+@router.delete("/favorites/{recipe_id}")
+def remove_favorite(recipe_id: str, user_id: str = Depends(get_current_user_id)):
+    doc = _favorite_doc(user_id)
+    ids = set(doc.get("recipe_ids", []))
+    if recipe_id in ids:
+        ids.remove(recipe_id)
+        doc["recipe_ids"] = sorted(ids)
+        doc["updated_at"] = utc_now()
+        db.put_doc(doc)
+    return {"is_favorite": False}
 
 
 @router.get("")
 def get_recipes(
-    query: str = Query(default=""),
-    goal: str = Query(default=""),
+    query: str = Query(default="", max_length=200),
     category: str = Query(default=""),
+    favorites_only: bool = Query(default=False),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
     user_id: str = Depends(get_current_user_id),
 ):
-    _ensure_seed_recipes()
-
-    recipes = _get_visible_recipes(user_id)
-
-    filtered_recipes = _filter_recipes(
-        recipes=recipes,
-        query=query,
-        goal=goal,
-        category=category,
-    )
-
-    filtered_recipes.sort(
-        key=lambda recipe: (
-            recipe.get("category", ""),
-            recipe.get("name", ""),
-        )
-    )
+    recipes = _get_visible_recipes(user_id, query, category)
+    favorites = _favorite_ids(user_id)
+    if favorites_only:
+        recipes = [recipe for recipe in recipes if recipe["_id"] in favorites]
+    count = len(recipes)
+    page = recipes[offset:offset + limit]
+    end = offset + len(page)
 
     return {
-        "items": [clean_doc(recipe) for recipe in filtered_recipes],
-        "count": len(filtered_recipes),
+        "items": [
+            {**{field: recipe[field] for field in CARD_FIELDS},
+             **_recipe_nutrition(recipe),
+             "is_favorite": recipe["_id"] in favorites}
+            for recipe in page
+        ],
+        "count": count,
+        "limit": limit,
+        "offset": offset,
+        "next_offset": end if end < count else None,
+        "has_more": end < count,
     }
 
 
@@ -489,9 +540,9 @@ def create_recipe(
         "name": payload.name.strip(),
         "description": payload.description.strip(),
         "category": payload.category,
-        "goal": payload.goal,
         "prep_minutes": payload.prep_minutes,
         "servings": payload.servings,
+        "nutrition_basis": "per_100g",
         "calories": round(payload.calories, 2),
         "protein": round(payload.protein, 2),
         "fat": round(payload.fat, 2),
@@ -507,7 +558,7 @@ def create_recipe(
 
     db.put_doc(recipe_doc)
 
-    return clean_doc(recipe_doc)
+    return {**clean_doc(recipe_doc), **_recipe_nutrition(recipe_doc)}
 
 
 @router.get("/{recipe_id}")
@@ -515,8 +566,6 @@ def get_recipe_by_id(
     recipe_id: str,
     user_id: str = Depends(get_current_user_id),
 ):
-    _ensure_seed_recipes()
-
     doc_id = recipe_id
 
     if not doc_id.startswith("recipe:"):
@@ -536,4 +585,12 @@ def get_recipe_by_id(
             detail="Рецепт не найден",
         )
 
-    return clean_doc(recipe)
+    result = {**clean_doc(recipe), **_recipe_nutrition(recipe)}
+    result.pop("goal", None)  # Legacy documents may still have the field.
+    if result.get("source") == "unitools":
+        result["ingredients"] = [
+            localize_ingredient_line(line) for line in result.get("ingredients", [])
+        ]
+    result["possible_allergens"] = possible_allergens(result.get("ingredients", []))
+    result["is_favorite"] = result["_id"] in _favorite_ids(user_id)
+    return result

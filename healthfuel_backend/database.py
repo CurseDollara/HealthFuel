@@ -150,6 +150,39 @@ class CouchDB:
 
         return response.json().get("docs", [])
 
+    def find_all_projected(
+        self, selector: dict, fields: list[str], batch_size: int = 1000
+    ) -> list[dict]:
+        """Read a projection of every match, using CouchDB bookmarks."""
+        result = []
+        bookmark = None
+
+        with httpx.Client(timeout=15) as client:
+            while True:
+                payload = {
+                    "selector": selector,
+                    "fields": fields,
+                    "limit": batch_size,
+                }
+                if bookmark is not None:
+                    payload["bookmark"] = bookmark
+
+                response = client.post(self._db_url("/_find"), json=payload)
+                response.raise_for_status()
+                data = response.json()
+                docs = data.get("docs", [])
+                result.extend(docs)
+
+                if len(docs) < batch_size:
+                    break
+
+                next_bookmark = data.get("bookmark")
+                if not next_bookmark or next_bookmark == bookmark:
+                    raise RuntimeError("CouchDB did not advance the recipe cursor")
+                bookmark = next_bookmark
+
+        return result
+
     def find_one(self, selector: dict) -> dict | None:
         docs = self.find_many(selector, limit=1)
         return docs[0] if docs else None

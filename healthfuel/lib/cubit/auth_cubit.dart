@@ -63,14 +63,20 @@ class AuthCubit extends Cubit<AuthState> {
     emit(const AuthUnauthenticated());
   }
 
-  Future<void> deleteAccount() async {
-    emit(const AuthLoading());
+  bool _deleting = false;
 
+  Future<String?> deleteAccount() async {
+    if (_deleting) return 'Удаление уже выполняется';
+    _deleting = true;
     try {
       await authRepository.deleteAccount();
       emit(const AuthUnauthenticated());
+      return null;
     } catch (error) {
-      emit(AuthFailure(error.toString()));
+      // Remain in the account if the server is unreachable.
+      return error.toString();
+    } finally {
+      _deleting = false;
     }
   }
 }

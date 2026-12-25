@@ -5,6 +5,7 @@ import httpx
 from fastapi import APIRouter, Depends, Query, status
 
 from database import clean_doc, db, utc_now
+from allergen_checks import off_allergens, possible_allergens
 from schemas import ProductCreate
 from security import get_current_user_id
 
@@ -85,6 +86,8 @@ def _convert_open_food_facts_product(product: dict) -> dict | None:
         "external_code": code,
         "name": name,
         "brand": product.get("brands") or "",
+        "allergens": off_allergens(product.get("allergens_tags")),
+        "trace_allergens": off_allergens(product.get("traces_tags")),
         "calories": round(calories, 2),
         "protein": round(protein, 2),
         "fat": round(fat, 2),
@@ -92,6 +95,16 @@ def _convert_open_food_facts_product(product: dict) -> dict | None:
         "created_at": utc_now(),
         "updated_at": utc_now(),
     }
+
+
+def _product_response(product: dict) -> dict:
+    result = clean_doc(product)
+    # Older cached and manual products may not have OFF tags. Only infer
+    # possible matches from the name; missing matches never certify safety.
+    result["allergens"] = sorted(set(result.get("allergens") or [])
+                                  | set(possible_allergens([result.get("name", "")])))
+    result["trace_allergens"] = list(result.get("trace_allergens") or [])
+    return result
 
 
 def _search_local_products(
@@ -146,7 +159,7 @@ def _search_open_food_facts(query: str, limit: int = 10) -> list[dict]:
                     "product_name_en,"
                     "generic_name,"
                     "brands,"
-                    "nutriments"
+                    "nutriments,allergens_tags,traces_tags"
                 ),
             },
             headers=OPEN_FOOD_FACTS_HEADERS,
@@ -215,7 +228,7 @@ def search_products(
 
     if local_products:
         return {
-            "items": [clean_doc(product) for product in local_products],
+            "items": [_product_response(product) for product in local_products],
             "source": "local_cache",
         }
 
@@ -225,7 +238,7 @@ def search_products(
         _save_external_products(external_products)
 
         return {
-            "items": [clean_doc(product) for product in external_products],
+            "items": [_product_response(product) for product in external_products],
             "source": "open_food_facts",
         }
 
@@ -258,4 +271,4 @@ def create_manual_product(
 
     db.put_doc(product_doc)
 
-    return clean_doc(product_doc)
+    return _product_response(product_doc)

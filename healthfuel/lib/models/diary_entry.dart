@@ -4,6 +4,9 @@ class DiaryEntry {
   final String productName;
   final double amount;
   final String mealType;
+  final String unit;
+  final bool nutritionEstimated;
+  final bool nutritionInconsistent;
 
   final double calories;
   final double protein;
@@ -21,6 +24,9 @@ class DiaryEntry {
     required this.productName,
     required this.amount,
     required this.mealType,
+    this.unit = "g",
+    this.nutritionEstimated = false,
+    this.nutritionInconsistent = false,
     required this.calories,
     required this.protein,
     required this.fat,
@@ -38,6 +44,9 @@ class DiaryEntry {
       productName: json['product_name'] as String,
       amount: (json['amount'] as num).toDouble(),
       mealType: json['meal_type'] as String,
+      unit: json['unit'] as String? ?? 'g',
+      nutritionEstimated: json['nutrition_estimated'] == true,
+      nutritionInconsistent: json['nutrition_inconsistent'] == true,
       calories: (json['calories'] as num).toDouble(),
       protein: (json['protein'] as num).toDouble(),
       fat: (json['fat'] as num).toDouble(),

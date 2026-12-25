@@ -27,6 +27,15 @@ class ProfileCubit extends Cubit<ProfileState> {
     }
   }
 
+  Future<void> refreshProfileQuietly() async {
+    try {
+      final profile = await profileRepository.getMyProfile();
+      if (profile != null && !isClosed) emit(ProfileLoaded(profile));
+    } catch (_) {
+      // Keep the visible profile if a background refresh fails.
+    }
+  }
+
   Future<void> saveProfile(UserProfile profile) async {
   final savedProfile =
       await profileRepository.saveProfile(profile);

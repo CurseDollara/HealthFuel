@@ -1,6 +1,18 @@
 import '../api/api_client.dart';
 import '../models/recipe.dart';
 
+class RecipePage {
+  final List<Recipe> items;
+  final int count;
+  final int? nextOffset;
+
+  const RecipePage({
+    required this.items,
+    required this.count,
+    required this.nextOffset,
+  });
+}
+
 class RecipeRepository {
   final ApiClient apiClient;
 
@@ -8,19 +20,21 @@ class RecipeRepository {
     required this.apiClient,
   });
 
-  Future<List<Recipe>> getRecipes({
+  Future<RecipePage> getRecipes({
     String query = '',
-    String goal = '',
     String category = '',
+    bool favoritesOnly = false,
+    int limit = 20,
+    int offset = 0,
   }) async {
-    final queryParameters = <String, String>{};
+    final queryParameters = <String, String>{
+      'limit': limit.toString(),
+      'favorites_only': favoritesOnly.toString(),
+      'offset': offset.toString(),
+    };
 
     if (query.trim().isNotEmpty) {
       queryParameters['query'] = query.trim();
-    }
-
-    if (goal.trim().isNotEmpty && goal != 'Все') {
-      queryParameters['goal'] = goal;
     }
 
     if (category.trim().isNotEmpty && category != 'Все') {
@@ -38,16 +52,36 @@ class RecipeRepository {
 
     final items = response['items'] as List<dynamic>;
 
-    return items
-        .map((item) => Recipe.fromJson(item as Map<String, dynamic>))
-        .toList();
+    return RecipePage(
+      items: items
+          .map((item) => Recipe.fromJson(item as Map<String, dynamic>))
+          .toList(),
+      count: response['count'] as int,
+      nextOffset: response['next_offset'] as int?,
+    );
+  }
+
+  Future<Recipe> getRecipeById(String id) async {
+    final response = await apiClient.get(
+      '/recipes/${Uri.encodeComponent(id)}',
+      authorized: true,
+    );
+    return Recipe.fromJson(response);
+  }
+
+  Future<void> setFavorite(String id, bool favorite) async {
+    final path = '/recipes/favorites/${Uri.encodeComponent(id)}';
+    if (favorite) {
+      await apiClient.put(path, authorized: true, body: {});
+    } else {
+      await apiClient.delete(path, authorized: true);
+    }
   }
 
   Future<Recipe> createRecipe({
     required String name,
     required String description,
     required String category,
-    required String goal,
     required int prepMinutes,
     required int servings,
     required double calories,
@@ -64,7 +98,6 @@ class RecipeRepository {
         'name': name,
         'description': description,
         'category': category,
-        'goal': goal,
         'prep_minutes': prepMinutes,
         'servings': servings,
         'calories': calories,

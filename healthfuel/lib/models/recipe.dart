@@ -4,7 +4,6 @@ class Recipe {
   final String name;
   final String description;
   final String category;
-  final String goal;
   final int prepMinutes;
   final int servings;
 
@@ -18,7 +17,12 @@ class Recipe {
 
   final String sourceName;
   final String sourceUrl;
-  final String note;
+  final String sourceLicense;
+  final bool isFavorite;
+  final bool nutritionEstimated;
+  final int? assumedServingWeight;
+  final bool nutritionInconsistent;
+  final List<String> possibleAllergens;
 
   const Recipe({
     required this.id,
@@ -26,7 +30,6 @@ class Recipe {
     required this.name,
     required this.description,
     required this.category,
-    required this.goal,
     required this.prepMinutes,
     required this.servings,
     required this.calories,
@@ -37,7 +40,12 @@ class Recipe {
     required this.steps,
     required this.sourceName,
     required this.sourceUrl,
-    required this.note,
+    required this.sourceLicense,
+    this.isFavorite = false,
+    this.nutritionEstimated = false,
+    this.assumedServingWeight,
+    this.nutritionInconsistent = false,
+    this.possibleAllergens = const [],
   });
 
   factory Recipe.fromJson(Map<String, dynamic> json) {
@@ -47,7 +55,6 @@ class Recipe {
       name: json['name'] as String,
       description: json['description'] as String? ?? '',
       category: json['category'] as String? ?? '',
-      goal: json['goal'] as String? ?? '',
       prepMinutes: json['prep_minutes'] as int? ?? 0,
       servings: json['servings'] as int? ?? 1,
       calories: (json['calories'] as num).toDouble(),
@@ -58,7 +65,12 @@ class Recipe {
       steps: List<String>.from(json['steps'] ?? []),
       sourceName: json['source_name'] as String? ?? '',
       sourceUrl: json['source_url'] as String? ?? '',
-      note: json['note'] as String? ?? '',
+      sourceLicense: json['source_license'] as String? ?? '',
+      isFavorite: json['is_favorite'] == true,
+      nutritionEstimated: json['nutrition_estimated'] == true,
+      assumedServingWeight: (json['assumed_serving_weight_g'] as num?)?.toInt(),
+      nutritionInconsistent: json['nutrition_inconsistent'] == true,
+      possibleAllergens: List<String>.from(json['possible_allergens'] ?? []),
     );
   }
 }

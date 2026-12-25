@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../cubit/profile_cubit.dart';
 import '../cubit/profile_state.dart';
 import '../models/user_profile.dart';
+import '../widgets/hf_ui.dart';
 
 class ProfileSetupScreen extends StatefulWidget {
   final UserProfile? existingProfile;
@@ -25,13 +26,13 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _heightController = TextEditingController(text: '175');
   final _weightController = TextEditingController(text: '70');
   final _targetWeightController = TextEditingController();
-  final _mealsPerDayController = TextEditingController(text: '4');
-  final _waterGoalController = TextEditingController(text: '2000');
+  final _proteinReferenceController = TextEditingController();
+  final _fatReferenceController = TextEditingController();
+  final _carbsReferenceController = TextEditingController();
 
   String _gender = 'Мужской';
   String _activityLevel = 'Умеренный';
-  String _goal = 'Похудение';
-  String _dietType = 'Нет';
+  String _goal = 'Поддержание веса';
 
   final List<String> _selectedAllergens = [];
 
@@ -42,6 +43,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     'Рыба',
     'Соя',
     'Глютен',
+    'Арахис',
+    'Кунжут',
+    'Ракообразные',
+    'Моллюски',
   ];
 
   @override
@@ -60,13 +65,13 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
         _targetWeightController.text = profile.targetWeight.toString();
       }
 
-      _mealsPerDayController.text = profile.mealsPerDay.toString();
-      _waterGoalController.text = profile.waterGoalMl.toString();
+      _proteinReferenceController.text = profile.proteinReference?.toString() ?? '';
+      _fatReferenceController.text = profile.fatReference?.toString() ?? '';
+      _carbsReferenceController.text = profile.carbsReference?.toString() ?? '';
 
       _gender = profile.gender;
       _activityLevel = profile.activityLevel;
       _goal = profile.goal;
-      _dietType = profile.dietType;
       _selectedAllergens.addAll(profile.allergens);
     }
   }
@@ -78,8 +83,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
     _heightController.dispose();
     _weightController.dispose();
     _targetWeightController.dispose();
-    _mealsPerDayController.dispose();
-    _waterGoalController.dispose();
+    _proteinReferenceController.dispose();
+    _fatReferenceController.dispose();
+    _carbsReferenceController.dispose();
 
     super.dispose();
   }
@@ -104,7 +110,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(isEditing ? 'Редактирование профиля' : 'Настройка профиля'),
+          title: Text(isEditing ? 'Настройки профиля' : 'Создать профиль'),
         ),
         body: BlocBuilder<ProfileCubit, ProfileState>(
           builder: (context, state) {
@@ -115,16 +121,13 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  Text(
-                    'Основные данные',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
+                  const HfSection('Основные данные', icon: Icons.person_outline_rounded),
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _nameController,
                     decoration: const InputDecoration(
                       labelText: 'Имя пользователя',
-                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.person_outline_rounded),
                     ),
                     validator: _requiredValidator,
                   ),
@@ -133,7 +136,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     value: _gender,
                     decoration: const InputDecoration(
                       labelText: 'Пол',
-                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.wc_outlined),
                     ),
                     items: const [
                       DropdownMenuItem(
@@ -156,10 +159,11 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                   const SizedBox(height: 12),
                   TextFormField(
                     controller: _ageController,
+                    onChanged: (_) => setState(() {}),
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Возраст',
-                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.cake_outlined),
                     ),
                     validator: (value) {
                       final age = _parseInt(value ?? '');
@@ -177,13 +181,13 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Рост',
+                      prefixIcon: Icon(Icons.height_rounded),
                       suffixText: 'см',
-                      border: OutlineInputBorder(),
                     ),
                     validator: (value) {
                       final height = _parseDouble(value ?? '');
 
-                      if (height < 100 || height > 250) {
+                      if (!height.isFinite || height < 100 || height > 250) {
                         return 'Введите рост от 100 до 250 см';
                       }
 
@@ -196,13 +200,13 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Текущий вес',
+                      prefixIcon: Icon(Icons.scale_outlined),
                       suffixText: 'кг',
-                      border: OutlineInputBorder(),
                     ),
                     validator: (value) {
                       final weight = _parseDouble(value ?? '');
 
-                      if (weight < 30 || weight > 300) {
+                      if (!weight.isFinite || weight < 30 || weight > 300) {
                         return 'Введите вес от 30 до 300 кг';
                       }
 
@@ -215,21 +219,23 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     keyboardType: TextInputType.number,
                     decoration: const InputDecoration(
                       labelText: 'Целевой вес',
+                      prefixIcon: Icon(Icons.flag_outlined),
                       suffixText: 'кг',
-                      border: OutlineInputBorder(),
                     ),
+                    validator: (value) {
+                      if (value == null || value.trim().isEmpty) return null;
+                      final weight = _parseDouble(value);
+                      return weight.isFinite && weight >= 30 && weight <= 300 ? null : 'Проверьте значение веса';
+                    },
                   ),
                   const SizedBox(height: 24),
-                  Text(
-                    'Цели и питание',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
+                  const HfSection('Цель и активность', icon: Icons.directions_walk_outlined),
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     value: _activityLevel,
                     decoration: const InputDecoration(
                       labelText: 'Уровень активности',
-                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.directions_walk_outlined),
                     ),
                     items: const [
                       DropdownMenuItem(
@@ -258,7 +264,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                     value: _goal,
                     decoration: const InputDecoration(
                       labelText: 'Цель',
-                      border: OutlineInputBorder(),
+                      prefixIcon: Icon(Icons.flag_outlined),
                     ),
                     items: const [
                       DropdownMenuItem(
@@ -282,106 +288,43 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
                       });
                     },
                   ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    value: _dietType,
-                    decoration: const InputDecoration(
-                      labelText: 'Тип питания',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'Нет',
-                        child: Text('Нет'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'Вегетарианство',
-                        child: Text('Вегетарианство'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'Безглютеновая',
-                        child: Text('Безглютеновая'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'Кето',
-                        child: Text('Кето'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'Палео',
-                        child: Text('Палео'),
-                      ),
-                    ],
-                    onChanged: (value) {
-                      if (value == null) return;
-
-                      setState(() {
-                        _dietType = value;
-                      });
-                    },
-                  ),
                   const SizedBox(height: 24),
-                  Text(
-                    'Аллергены',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 8),
-                  ...allergens.map((allergen) {
-                    return CheckboxListTile(
-                      title: Text(allergen),
-                      value: _selectedAllergens.contains(allergen),
-                      onChanged: (value) {
-                        setState(() {
-                          if (value == true) {
-                            _selectedAllergens.add(allergen);
+                  const HfSection('Аллергены', icon: Icons.health_and_safety_outlined),
+                  Text('Отметьте аллергены для предупреждений в каталоге.',
+                    style: Theme.of(context).textTheme.bodySmall),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 7, children: [
+                    for (final allergen in allergens)
+                      FilterChip(
+                        label: Text(allergen),
+                        selected: _selectedAllergens.contains(allergen),
+                        onSelected: (value) => setState(() {
+                          if (value) {
+                            if (!_selectedAllergens.contains(allergen)) _selectedAllergens.add(allergen);
                           } else {
                             _selectedAllergens.remove(allergen);
                           }
-                        });
-                      },
-                    );
-                  }),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Настройки дневника',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _mealsPerDayController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Количество приёмов пищи в день',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (value) {
-                      final count = _parseInt(value ?? '');
-
-                      if (count < 1 || count > 8) {
-                        return 'Введите число от 1 до 8';
-                      }
-
-                      return null;
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _waterGoalController,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Цель по воде',
-                      suffixText: 'мл',
-                      border: OutlineInputBorder(),
-                    ),
-                    validator: (value) {
-                      final water = _parseInt(value ?? '');
-
-                      if (water < 0 || water > 10000) {
-                        return 'Введите значение от 0 до 10000 мл';
-                      }
-
-                      return null;
-                    },
-                  ),
+                        }),
+                      ),
+                  ]),
+                  const SizedBox(height: 18),
+                  if (_parseInt(_ageController.text) >= 18)
+                    Card(child: ExpansionTile(
+                      maintainState: true,
+                      leading: const Icon(Icons.tune_rounded, color: HfColors.green),
+                      title: const Text('Ориентиры БЖУ'),
+                      subtitle: const Text('Автоматический расчёт или ручная настройка'),
+                      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      children: [
+                        const Text('Пустое поле — автоматический расчёт.'),
+                        const SizedBox(height: 10),
+                        _referenceField('Ориентир белков', _proteinReferenceController),
+                        const SizedBox(height: 12),
+                        _referenceField('Ориентир жиров', _fatReferenceController),
+                        const SizedBox(height: 12),
+                        _referenceField('Ориентир углеводов', _carbsReferenceController),
+                      ],
+                    )),
                   const SizedBox(height: 24),
                   FilledButton.icon(
                     onPressed: isLoading ? null : _saveProfile,
@@ -394,6 +337,30 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           },
         ),
       ),
+    );
+  }
+
+  double? _optionalDouble(String value) =>
+      _parseInt(_ageController.text) < 18 || value.trim().isEmpty
+          ? null : double.tryParse(value.replaceAll(',', '.'));
+
+  Widget _referenceField(String title, TextEditingController controller) {
+    return TextFormField(
+      controller: controller,
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      decoration: InputDecoration(
+        labelText: title,
+        suffixText: 'г/день',
+        hintText: 'Автоматически',
+      ),
+      validator: (value) {
+        if (value == null || value.trim().isEmpty) return null;
+        final parsed = double.tryParse(value.replaceAll(',', '.'));
+        if (parsed == null || !parsed.isFinite || parsed <= 0 || parsed > 10000) {
+          return 'Укажите положительное число или оставьте поле пустым';
+        }
+        return null;
+      },
     );
   }
 
@@ -424,10 +391,10 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
           : _parseDouble(targetWeightText),
       activityLevel: _activityLevel,
       goal: _goal,
-      dietType: _dietType,
       allergens: List<String>.from(_selectedAllergens),
-      mealsPerDay: _parseInt(_mealsPerDayController.text),
-      waterGoalMl: _parseInt(_waterGoalController.text),
+      proteinReference: _optionalDouble(_proteinReferenceController.text),
+      fatReference: _optionalDouble(_fatReferenceController.text),
+      carbsReference: _optionalDouble(_carbsReferenceController.text),
     );
 
     setState(() {
